@@ -1,5 +1,5 @@
-import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 import pkg from "./package.json" with { type: "json" };
 
@@ -25,8 +25,7 @@ export default defineConfig({
         name: "Elastic Wave Analyzer",
         short_name: "Wave Analyzer",
         // One-line blurb shown by OS install surfaces.
-        description:
-          "Browser-only analyzer for elastic wave measurement data.",
+        description: "Browser-only analyzer for elastic wave measurement data.",
         display: "standalone",
         // Relative to the manifest URL so the PWA stays scoped to the
         // GitHub Pages project subpath (or any custom domain).

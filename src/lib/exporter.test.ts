@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { AnalysisResult } from "../types";
 import {
   DISTANCE_DECIMALS,
-  RESULTS_CSV_HEADER,
-  TIME_DECIMALS,
-  VELOCITY_DECIMALS,
   exportResultsCsv,
   formatAnalysisResultCells,
   formatNumberCell,
   makeTimestampedFileName,
+  RESULTS_CSV_HEADER,
+  TIME_DECIMALS,
+  VELOCITY_DECIMALS,
 } from "./exporter";
 
 // Builds a synthetic confirmed result with overrides for boundary cases.
@@ -140,7 +140,8 @@ describe("exportResultsCsv", () => {
       makeResult({ fileName: "wave\n1.csv" }),
       makeResult({ fileName: "" }),
     ]);
-    const expectedTail = "10.0,15.3,50.1,60.8,40.1,45.5,38.1,43.5,2623.983,2296.739,100.000";
+    const expectedTail =
+      "10.0,15.3,50.1,60.8,40.1,45.5,38.1,43.5,2623.983,2296.739,100.000";
     expect(csv).toBe(
       [
         RESULTS_CSV_HEADER.join(","),

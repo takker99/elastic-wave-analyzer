@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // PWA update channel (virtual module provided by vite-plugin-pwa).
 import { useRegisterSW } from "virtual:pwa-register/react";
-import ImportsExportsPanel from "./components/ImportsExportsPanel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ImportMappingDialog, {
   type MappingRequest,
 } from "./components/ImportMappingDialog";
+import ImportsExportsPanel from "./components/ImportsExportsPanel";
 import InputFolderDialog from "./components/InputFolderDialog";
 import NotificationsErrorsPanel from "./components/NotificationsErrorsPanel";
 import ResultsTable, { type ResultRow } from "./components/ResultsTable";
@@ -12,6 +12,28 @@ import SettingsPanel from "./components/SettingsPanel";
 import WaveformChart, {
   type WaveformChartHandle,
 } from "./components/WaveformChart";
+import {
+  downloadResultsCsv,
+  exportChartPng,
+  makeTimestampedFileName,
+  saveResultsCsvWithPicker,
+} from "./lib/exporter";
+import {
+  guessImportSpec,
+  matchesMemoHeader,
+  matchesRememberedSpec,
+  parseWithSpec,
+  readFileText,
+  readFileTextPrefix,
+  SNIFF_PREFIX_BYTES,
+  STANDARD_CSV_SPEC,
+  specsEqual,
+} from "./lib/importer";
+import { estimateSamplingRateHz, validateLpf } from "./lib/lpf";
+import {
+  loadOutputFolderHandle,
+  saveOutputFolderHandle,
+} from "./lib/persistence";
 import {
   crossCorrelateDeltaUs,
   emptyPickerState,
@@ -24,53 +46,28 @@ import {
   pickerToAnalysisResult,
 } from "./lib/picker";
 import {
-  downloadResultsCsv,
-  exportChartPng,
-  makeTimestampedFileName,
-  saveResultsCsvWithPicker,
-} from "./lib/exporter";
-import {
-  estimateSamplingRateHz,
-  validateLpf,
-} from "./lib/lpf";
-import {
-  guessImportSpec,
-  matchesMemoHeader,
-  matchesRememberedSpec,
-  parseWithSpec,
-  readFileText,
-  readFileTextPrefix,
-  SNIFF_PREFIX_BYTES,
-  specsEqual,
-  STANDARD_CSV_SPEC,
-} from "./lib/importer";
-import {
-  loadOutputFolderHandle,
-  saveOutputFolderHandle,
-} from "./lib/persistence";
-import {
   buildDisplayWaveform,
-  validateTrim,
   type DisplayTransformSettings,
+  validateTrim,
 } from "./lib/waveform";
 import {
-  DEFAULT_DISPLAY_SETTINGS,
-  ZOOM_PERCENTAGES,
   type AnalysisResult,
+  DEFAULT_DISPLAY_SETTINGS,
+  type DetectedImport,
   type DisplaySettings,
   type DisplayWaveform,
+  type ImportMappingMemo,
+  type ImportSpec,
   type Notice,
   type NoticeKind,
   type PickAxis,
+  type PickerState,
   type PickKind,
   type PickPoint,
-  type PickerState,
   type PrevOverlay,
   type RawWaveform,
-  type DetectedImport,
-  type ImportMappingMemo,
-  type ImportSpec,
   type VelocityConfig,
+  ZOOM_PERCENTAGES,
 } from "./types";
 
 /**
@@ -787,8 +784,7 @@ export default function App() {
       const memo = mappingMemo;
       if (!memo) return null;
       // Exact header match: same delimiter, same normalized names.
-      const headerMatch =
-        detected != null && matchesMemoHeader(detected, memo);
+      const headerMatch = detected != null && matchesMemoHeader(detected, memo);
       // Headerless files have no names to compare, so an identical
       // detected spec plus a structural fingerprint stands in. The
       // prefix extends well past the 50 lines the check inspects.
@@ -868,7 +864,7 @@ export default function App() {
     if (!group) return;
     const prefill = group.detected
       ? group.detected.spec
-      : mappingMemo?.spec ?? STANDARD_CSV_SPEC;
+      : (mappingMemo?.spec ?? STANDARD_CSV_SPEC);
     const remembered = mappingMemo;
     setMappingRequest({
       pendingCount: group.files.length,
@@ -984,9 +980,7 @@ export default function App() {
         // Group by the full detection result so one popup covers every
         // file that was interpreted the same way.
         const key = groupKeyOf(detected);
-        const existing = groups.find(
-          (g) => groupKeyOf(g.detected) === key,
-        );
+        const existing = groups.find((g) => groupKeyOf(g.detected) === key);
         if (existing) {
           existing.files.push(f);
         } else {
@@ -1012,13 +1006,7 @@ export default function App() {
       queuePrefixRef.current = entries;
       showNextGroup();
     },
-    [
-      addNotice,
-      finalizeQueue,
-      mappingRequest,
-      showNextGroup,
-      trySilentLoad,
-    ],
+    [addNotice, finalizeQueue, mappingRequest, showNextGroup, trySilentLoad],
   );
 
   /** Open the mapping dialog in edit-only mode (no pending files). */
@@ -1049,10 +1037,7 @@ export default function App() {
       // counter is enough to show that, so we pass the full list and
       // let the dialog's keyword filter do the narrowing.
       if (files.length === 0) {
-        addNotice(
-          "warning",
-          `No files found in ${folderName}.`,
-        );
+        addNotice("warning", `No files found in ${folderName}.`);
         return;
       }
       setPendingFolder({ folderName, files });
@@ -1122,7 +1107,9 @@ export default function App() {
    * differ only in their notice text and how they label the action.
    */
   const pickOutputFolder = useCallback(
-    async (action: "select" | "change"): Promise<FileSystemDirectoryHandle | null> => {
+    async (
+      action: "select" | "change",
+    ): Promise<FileSystemDirectoryHandle | null> => {
       if (typeof window.showDirectoryPicker !== "function") {
         addNotice(
           "error",
@@ -1300,11 +1287,7 @@ export default function App() {
    * Receive a Start/Peak click from the chart. Replacing a pick on an axis
    * only overwrites that axis/kind slot; the other three picks persist.
    */
-  const handlePick = (
-    _axis: PickAxis,
-    _kind: PickKind,
-    point: PickPoint,
-  ) => {
+  const handlePick = (_axis: PickAxis, _kind: PickKind, point: PickPoint) => {
     setPicker((prev) => {
       const next: PickerState = { ...prev, isConfirmed: false };
       if (point.axis === "trigger" && point.kind === "start") {
@@ -1438,10 +1421,7 @@ export default function App() {
       picker.receiverStart &&
       picker.receiverPeak;
     if (!allPicks) {
-      addNotice(
-        "warning",
-        "Cannot confirm: all four picks are required.",
-      );
+      addNotice("warning", "Cannot confirm: all four picks are required.");
       return;
     }
     // Snapshot of the velocity config consumed by pickerToAnalysisResult.
@@ -1471,12 +1451,7 @@ export default function App() {
     }
     // Freeze the just-confirmed display and its picks as the
     // reference overlay for the following files; skip never touches this.
-    const {
-      triggerStart,
-      triggerPeak,
-      receiverStart,
-      receiverPeak,
-    } = picker;
+    const { triggerStart, triggerPeak, receiverStart, receiverPeak } = picker;
     if (
       goodDisplayRef.current &&
       triggerStart &&
@@ -1577,11 +1552,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [
-    handleAdvance,
-    handleCancel,
-    mappingRequest,
-  ]);
+  }, [handleAdvance, handleCancel, mappingRequest]);
 
   // Display label for the current file in the progress header.
   const currentIndex = currentEntry
@@ -1678,10 +1649,7 @@ export default function App() {
                 settings={settings}
                 onSettingsChange={setSettings}
               />
-              <NotificationsErrorsPanel
-                errors={allErrors}
-                notices={notices}
-              />
+              <NotificationsErrorsPanel errors={allErrors} notices={notices} />
             </>
           )}
         </div>
@@ -1709,9 +1677,7 @@ export default function App() {
                   : "Hide the results table"
               }
             >
-              {resultsHidden
-                ? "▲ Show results table"
-                : "▼ Hide results table"}
+              {resultsHidden ? "▲ Show results table" : "▼ Hide results table"}
             </button>
           </div>
 
@@ -1744,9 +1710,7 @@ export default function App() {
                 peakWidthUs={settings.peakWidthUs}
                 dTUs={dTUs ?? 0}
                 zoomIndex={settings.zoomIndex}
-                prevOverlay={
-                  settings.overlayPrevEnabled ? prevOverlay : null
-                }
+                prevOverlay={settings.overlayPrevEnabled ? prevOverlay : null}
               />
             ) : currentEntry ? (
               // A file is current but its waveform is still being read and
@@ -1895,7 +1859,6 @@ function PickGuidanceBar(props: {
   );
 }
 
-
 /**
  * Index of the first row after `from` that can be opened (any status
  * but invalid), or -1 when none is left.
@@ -1938,10 +1901,7 @@ function buildConfirmMessage(
   fileName: string,
   result: AnalysisResult,
 ): string | null {
-  if (
-    result.stsDeltaTUs === null ||
-    result.ptpDeltaTUs === null
-  ) {
+  if (result.stsDeltaTUs === null || result.ptpDeltaTUs === null) {
     return null;
   }
   let msg =
@@ -1949,12 +1909,10 @@ function buildConfirmMessage(
     `deltaT_STS=${result.stsDeltaTUs.toFixed(1)} us, ` +
     `deltaT_PTP=${result.ptpDeltaTUs.toFixed(1)} us.`;
   if (result.stsVelocityMps !== null || result.ptpVelocityMps !== null) {
-    const sts = result.stsVelocityMps !== null
-      ? result.stsVelocityMps.toFixed(1)
-      : "-";
-    const ptp = result.ptpVelocityMps !== null
-      ? result.ptpVelocityMps.toFixed(1)
-      : "-";
+    const sts =
+      result.stsVelocityMps !== null ? result.stsVelocityMps.toFixed(1) : "-";
+    const ptp =
+      result.ptpVelocityMps !== null ? result.ptpVelocityMps.toFixed(1) : "-";
     msg += ` velocity_STS=${sts} m/s, velocity_PTP=${ptp} m/s.`;
   }
   return msg;
@@ -2034,10 +1992,7 @@ function loadStoredSettings(): StoredSettingsOutcome {
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
       return { status: "discarded" };
     }
-    const defs = DEFAULT_DISPLAY_SETTINGS as Record<
-      string,
-      number | boolean
-    >;
+    const defs = DEFAULT_DISPLAY_SETTINGS as Record<string, number | boolean>;
     const record = raw as Record<string, unknown>;
     const defKeys = Object.keys(defs);
     // Exact key-set equality: extra keys mean storage newer than the
@@ -2136,7 +2091,10 @@ function loadStoredMappingMemo(): ImportMappingMemo | null {
     }
     // headerCells is either null or a list of strings.
     const cells = record.headerCells;
-    if (cells !== null && (!Array.isArray(cells) || cells.some((c) => typeof c !== "string"))) {
+    if (
+      cells !== null &&
+      (!Array.isArray(cells) || cells.some((c) => typeof c !== "string"))
+    ) {
       return null;
     }
     return {

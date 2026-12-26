@@ -1,10 +1,10 @@
 import {
   forwardRef,
+  type RefObject,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
-  type RefObject,
 } from "react";
 import UPlot from "uplot";
 import {
@@ -13,7 +13,7 @@ import {
   findTriggerPeakIndex,
 } from "../lib/picker";
 import { resampleOnto } from "../lib/waveform";
-import { ZOOM_PERCENTAGES, type PrevOverlay } from "../types";
+import { type PrevOverlay, ZOOM_PERCENTAGES } from "../types";
 
 /**
  * Fallback CSS-pixel height for both plots, used only when the flex
@@ -35,13 +35,15 @@ const AXIS_FONT =
 
 /** Axis caption font ("Time (µs)", "Trigger with gain (V)", ...), bold
  * and enlarged so the labels stay readable without the old DOM titles. */
-const AXIS_LABEL_FONT = 'bold 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const AXIS_LABEL_FONT =
+  'bold 14px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
 import type {
   DisplayWaveform,
   PickAxis,
+  PickerState,
   PickKind,
   PickPoint,
-  PickerState,
 } from "../types";
 
 type Props = {
@@ -84,416 +86,436 @@ export type WaveformChartHandle = {
  * are destroyed on unmount and before each rebuild; click and context
  * listeners are removed on the same lifecycle to avoid leaks.
  */
-const WaveformChart = forwardRef<WaveformChartHandle, Props>(function WaveformChartImpl(
-  { display, picker, onPick, peakWidthUs, dTUs, zoomIndex, prevOverlay },
-  ref,
-) {
-  const triggerRef = useRef<HTMLDivElement>(null);
-  const receiverRef = useRef<HTMLDivElement>(null);
-  const triggerPlotRef = useRef<UPlot | null>(null);
-  const receiverPlotRef = useRef<UPlot | null>(null);
-
-  // Expose the live canvases to the parent so the PNG exporter can
-  // snapshot whatever the user is currently seeing.
-  useImperativeHandle(ref, () => ({
-    getCanvases: () => ({
-      trigger: triggerPlotRef.current?.ctx.canvas ?? null,
-      receiver: receiverPlotRef.current?.ctx.canvas ?? null,
-    }),
-    redraw: () => {
-      triggerPlotRef.current?.redraw(false, true);
-      receiverPlotRef.current?.redraw(false, true);
-    },
-  }));
-
-  // Latest props kept in refs so native listeners/hook closures can read
-  // the most recent values without rebinding on every render.
-  const pickerRef = useRef(picker);
-  pickerRef.current = picker;
-  const displayRef = useRef(display);
-  displayRef.current = display;
-  const onPickRef = useRef(onPick);
-  onPickRef.current = onPick;
-  const peakWidthUsRef = useRef(peakWidthUs);
-  peakWidthUsRef.current = peakWidthUs;
-  const dTUsRef = useRef(dTUs);
-  dTUsRef.current = dTUs;
-  const zoomIndexRef = useRef(zoomIndex);
-  zoomIndexRef.current = zoomIndex;
-  // Per-chart horizontal scroll fractions (0..1): the visible window's
-  // left edge as a share of the pannable span. Refs keep scrollbar drags
-  // re-render-free; uPlot pans via imperative setScale instead.
-  const triggerFracRef = useRef(0);
-  const receiverFracRef = useRef(0);
-  // Scroll-proxy containers whose native horizontal bar pans the chart;
-  // programmatic resets (Z key) write scrollLeft directly.
-  const triggerBarRef = useRef<HTMLDivElement>(null);
-  const receiverBarRef = useRef<HTMLDivElement>(null);
-  // Measured host width drives the scrollbar spacer so the native thumb
-  // size reflects the visible-to-total ratio.
-  const [trackW, setTrackW] = useState(0);
-  // Previous zoom level: only a zoom change (Z key) snaps both charts
-  // back to the left edge, never picks / Enter / file advances.
-  const prevZoomRef = useRef(zoomIndex);
-
-  // (Re)build the plots whenever display data OR picker markers change.
-  useEffect(() => {
-    // No data: destroy any existing plots and show nothing.
-    if (!display || display.timeUs.length === 0) {
-      destroyPlots(triggerPlotRef, triggerRef);
-      destroyPlots(receiverPlotRef, receiverRef);
-      return;
-    }
-
-    const time = display.timeUs;
-    // x-axis span equals the trimmed time range of the current display.
-    const xMin = time[0];
-    // Unknown / out-of-range zoomIndex falls back to 100% (full range).
-    const ratio =
-      ZOOM_PERCENTAGES[zoomIndex] ?? ZOOM_PERCENTAGES[0];
-    const fullSpan = time[time.length - 1] - xMin;
-
-    // Only a zoom-level change (Z key) snaps both charts back to the
-    // left edge; picks, Enter, and file advances keep their scroll.
-    if (prevZoomRef.current !== zoomIndex) {
-      prevZoomRef.current = zoomIndex;
-      triggerFracRef.current = 0;
-      receiverFracRef.current = 0;
-    }
-    // Each chart pans independently inside the same full data span.
-    const trigWin = windowFor(xMin, fullSpan, ratio, triggerFracRef.current);
-    const recvWin = windowFor(xMin, fullSpan, ratio, receiverFracRef.current);
-
-    // Sync the uncontrolled bars' scroll positions from the refs (e.g.
-    // after a Z reset); the resulting scroll event recomputes the same
-    // fraction, so no pan feedback loop occurs.
-    const syncBar = (bar: HTMLDivElement | null, frac: number) => {
-      if (!bar) return;
-      const maxScroll = bar.scrollWidth - bar.clientWidth;
-      if (maxScroll > 0) bar.scrollLeft = frac * maxScroll;
-    };
-    syncBar(triggerBarRef.current, triggerFracRef.current);
-    syncBar(receiverBarRef.current, receiverFracRef.current);
-
-    // Receiver signals are typically a few mV, so the y axis is shown in
-    // mV for readability. Scale the V array into mV once here and pass
-    // the same scaled array to both the uPlot data (which drives the
-    // rendered trace and the auto-ranged y axis) and buildOptions
-    // (which uses it only for an internal y-bounds sanity check).
-    // Internal DisplayWaveform.receiverV stays in V so PickPoint.voltage,
-    // the CSV exporter, and click snapping keep their V-based semantics.
-    const receiverVm = display.receiverV.map((v) => v * 1000);
-
-    // Overlay series: resample the stored previous trace onto the
-    // current axis; nulls outside its span render as uPlot gaps. The
-    // receiver overlay shares the live trace's mV scaling.
-    const prevDisp = prevOverlay?.display ?? null;
-    const hasPrev = !!prevDisp && prevDisp.timeUs.length > 0;
-    const prevTx = hasPrev
-      ? resampleOnto(time, prevDisp!.timeUs, prevDisp!.transmitterV)
-      : null;
-    const prevRxRaw = hasPrev
-      ? resampleOnto(time, prevDisp!.timeUs, prevDisp!.receiverV)
-      : null;
-    const prevRx = prevRxRaw
-      ? prevRxRaw.map((v) => (v == null ? null : v * 1000))
-      : null;
-
-    // uPlot.AlignedData: first array is the shared x-axis, later arrays
-    // are the y values per series (optional faded overlay last).
-    const triggerData: UPlot.AlignedData = [
-      time,
-      display.transmitterV,
-      ...(prevTx ? [prevTx] : []),
-    ];
-    const receiverData: UPlot.AlignedData = [
-      time,
-      receiverVm,
-      ...(prevRx ? [prevRx] : []),
-    ];
-
-    const triggerMarkers = {
-      start: picker.triggerStart,
-      peak: picker.triggerPeak,
-      // Reference pick times drive dashed guides and Δ label lines.
-      prevStartTimeUs:
-        hasPrev ? prevOverlay!.picks.triggerStart?.timeUs ?? null : null,
-      prevPeakTimeUs:
-        hasPrev ? prevOverlay!.picks.triggerPeak?.timeUs ?? null : null,
-    };
-    const receiverMarkers = {
-      start: picker.receiverStart,
-      peak: picker.receiverPeak,
-      prevStartTimeUs:
-        hasPrev ? prevOverlay!.picks.receiverStart?.timeUs ?? null : null,
-      prevPeakTimeUs:
-        hasPrev ? prevOverlay!.picks.receiverPeak?.timeUs ?? null : null,
-    };
-
-    // Hosts are flex-sized by CSS; read their real pixel heights so the
-    // canvases fill the viewport-driven boxes. Falls back only when a
-    // host is not measurable (e.g. display:none on first commit).
-    const trigH =
-      triggerRef.current?.clientHeight || FALLBACK_CHART_HEIGHT;
-    const recvH =
-      receiverRef.current?.clientHeight || FALLBACK_CHART_HEIGHT;
-
-    const triggerOpts = buildOptions(
-      "Trigger with gain (V)",
-      "V",
-      trigWin.min,
-      trigWin.max,
-      trigH,
-      display.transmitterV,
-      triggerMarkers,
-      triggerRef.current?.clientWidth ?? 800,
-      prevTx ?? undefined,
-    );
-    const receiverOpts = buildOptions(
-      "Receiver (mV)",
-      "mV",
-      recvWin.min,
-      recvWin.max,
-      recvH,
-      receiverVm,
-      receiverMarkers,
-      receiverRef.current?.clientWidth ?? 800,
-      prevRx ?? undefined,
-    );
-
-    // Always destroy previous instances before creating new ones to
-    // avoid stacked canvases when the data prop replaces a prior chart.
-    destroyPlots(triggerPlotRef, triggerRef);
-    destroyPlots(receiverPlotRef, receiverRef);
-
-    // uPlot constructor: (options, data, mountNode) mounts the chart
-    // synchronously into the given DOM element.
-    if (triggerRef.current) {
-      triggerPlotRef.current = new UPlot(
-        triggerOpts,
-        triggerData,
-        triggerRef.current,
-      );
-      attachPickListeners("trigger", triggerPlotRef.current);
-    }
-    if (receiverRef.current) {
-      receiverPlotRef.current = new UPlot(
-        receiverOpts,
-        receiverData,
-        receiverRef.current,
-      );
-      attachPickListeners("receiver", receiverPlotRef.current);
-    }
-
-    // Cleanup on unmount or before next rebuild: tear down both plots.
-    return () => {
-      destroyPlots(triggerPlotRef, triggerRef);
-      destroyPlots(receiverPlotRef, receiverRef);
-    };
-  }, [display, picker, zoomIndex, prevOverlay]);
-
-  // Watch the chart-host elements and call uPlot.setSize whenever the
-  // container width changes (window resize, tab switch, settings panel
-  // growth, etc). uPlot does not auto-observe its host, so without this
-  // the chart would stay at whatever width it was first built with and
-  // leave empty space on the right of wide panels. Runs once on mount
-  // and disconnects both observers on unmount.
-  useEffect(() => {
-    const handleResize = (
-      plotRef: { current: UPlot | null },
-      entries: ResizeObserverEntry[],
-    ) => {
-      // Host box drives BOTH axes: width tracks the column width and
-      // height tracks the viewport-fit flex layout. Skip the 0-size
-      // transition frames some browsers emit before layout settles;
-      // setSize with 0 would crash uPlot's canvas math. Reading the
-      // HOST's contentRect is correct here — plot.rect returns the
-      // .u-over bbox, which excludes axis/title space and would shrink
-      // the canvas every tick.
-      const rect = entries[0]?.contentRect;
-      const width = rect?.width;
-      const height = rect?.height;
-      // Publish integer-px width changes for spacer sizing; the
-      // functional update skips renders while unchanged.
-      if (width != null && width > 0) {
-        const px = Math.round(width);
-        setTrackW((prev) => (prev === px ? prev : px));
-      }
-      if (
-        plotRef.current &&
-        width != null && width > 0 &&
-        height != null && height > 0
-      ) {
-        plotRef.current.setSize({ width, height });
-      }
-    };
-    const triggerObs = new ResizeObserver((entries) =>
-      handleResize(triggerPlotRef, entries),
-    );
-    const receiverObs = new ResizeObserver((entries) =>
-      handleResize(receiverPlotRef, entries),
-    );
-    if (triggerRef.current) triggerObs.observe(triggerRef.current);
-    if (receiverRef.current) receiverObs.observe(receiverRef.current);
-    return () => {
-      triggerObs.disconnect();
-      receiverObs.disconnect();
-    };
-  }, []);
-
-  /**
-   * Attach mousedown + contextmenu listeners to the uPlot overlay div
-   * so left clicks pick Start, right clicks pick Peak, and right-click
-   * inside the chart never opens the browser context menu. Listeners
-   * are stored on the plot instance via closure cleanup is implicit on
-   * destroy since the host DOM (u.over) is removed.
-   */
-  function attachPickListeners(axis: PickAxis, plot: UPlot) {
-    const over = plot.over;
-
-    // Prevent the browser context menu only inside this chart's overlay.
-    const onContext = (e: MouseEvent) => e.preventDefault();
-    over.addEventListener("contextmenu", onContext);
-
-    over.addEventListener("mousedown", (e: MouseEvent) => {
-      // Left button = Start, right button = Peak; ignore middle/other buttons.
-      if (e.button !== 0 && e.button !== 2) return;
-      const kind: PickKind = e.button === 2 ? "peak" : "start";
-      handlePickClick(axis, kind, plot, e);
-    });
-  }
-
-  /**
-   * Convert a mouse click into snapped PickPoint(s) and forward them
-   * to App via onPick. A left-click sets Start AND auto-derives the Peak
-   * for the same axis; a right-click forces the Peak to the clicked
-   * sample so the user can override the automatic peak detection on
-   * noisy data.
-   */
-  function handlePickClick(
-    axis: PickAxis,
-    kind: PickKind,
-    plot: UPlot,
-    e: MouseEvent,
+const WaveformChart = forwardRef<WaveformChartHandle, Props>(
+  function WaveformChartImpl(
+    { display, picker, onPick, peakWidthUs, dTUs, zoomIndex, prevOverlay },
+    ref,
   ) {
-    const disp = displayRef.current;
-    if (!disp || disp.timeUs.length === 0) return;
-    const rect = plot.over.getBoundingClientRect();
-    // CSS pixel x relative to the plot overlay; ignore clicks outside.
-    const leftPx = e.clientX - rect.left;
-    if (leftPx < 0 || leftPx > rect.width) return;
-    // uPlot.posToVal maps an overlay CSS x back to a data value (µs).
-    const dataX = plot.posToVal(leftPx, "time-us");
-    if (!Number.isFinite(dataX)) return;
+    const triggerRef = useRef<HTMLDivElement>(null);
+    const receiverRef = useRef<HTMLDivElement>(null);
+    const triggerPlotRef = useRef<UPlot | null>(null);
+    const receiverPlotRef = useRef<UPlot | null>(null);
 
-    const time = disp.timeUs;
-    const values = axis === "trigger" ? disp.transmitterV : disp.receiverV;
+    // Expose the live canvases to the parent so the PNG exporter can
+    // snapshot whatever the user is currently seeing.
+    useImperativeHandle(ref, () => ({
+      getCanvases: () => ({
+        trigger: triggerPlotRef.current?.ctx.canvas ?? null,
+        receiver: receiverPlotRef.current?.ctx.canvas ?? null,
+      }),
+      redraw: () => {
+        triggerPlotRef.current?.redraw(false, true);
+        receiverPlotRef.current?.redraw(false, true);
+      },
+    }));
 
-    // Helper: snap to a given sample index and emit a pick for this axis.
-    const emit = (idx: number, k: PickKind) => {
-      if (idx < 0 || idx >= time.length) return;
-      onPickRef.current(axis, k, {
-        axis,
-        kind: k,
-        index: idx,
-        timeUs: time[idx],
-        voltage: values[idx],
-      });
-    };
+    // Latest props kept in refs so native listeners/hook closures can read
+    // the most recent values without rebinding on every render.
+    const pickerRef = useRef(picker);
+    pickerRef.current = picker;
+    const displayRef = useRef(display);
+    displayRef.current = display;
+    const onPickRef = useRef(onPick);
+    onPickRef.current = onPick;
+    const peakWidthUsRef = useRef(peakWidthUs);
+    peakWidthUsRef.current = peakWidthUs;
+    const dTUsRef = useRef(dTUs);
+    dTUsRef.current = dTUs;
+    const zoomIndexRef = useRef(zoomIndex);
+    zoomIndexRef.current = zoomIndex;
+    // Per-chart horizontal scroll fractions (0..1): the visible window's
+    // left edge as a share of the pannable span. Refs keep scrollbar drags
+    // re-render-free; uPlot pans via imperative setScale instead.
+    const triggerFracRef = useRef(0);
+    const receiverFracRef = useRef(0);
+    // Scroll-proxy containers whose native horizontal bar pans the chart;
+    // programmatic resets (Z key) write scrollLeft directly.
+    const triggerBarRef = useRef<HTMLDivElement>(null);
+    const receiverBarRef = useRef<HTMLDivElement>(null);
+    // Measured host width drives the scrollbar spacer so the native thumb
+    // size reflects the visible-to-total ratio.
+    const [trackW, setTrackW] = useState(0);
+    // Previous zoom level: only a zoom change (Z key) snaps both charts
+    // back to the left edge, never picks / Enter / file advances.
+    const prevZoomRef = useRef(zoomIndex);
 
-    if (kind === "start") {
-      // Left-click: snap Start to nearest sample, then auto-derive Peak.
-      const startIdx = findNearestSampleIndex(time, dataX);
-      emit(startIdx, "start");
-      // Peak uses the µs-width window peak with the current sample dT.
-      if (axis === "trigger") {
-        emit(findTriggerPeakIndex(values, peakWidthUsRef.current, dTUsRef.current), "peak");
-      } else {
-        emit(findReceiverPeakIndex(values, startIdx, peakWidthUsRef.current, dTUsRef.current), "peak");
+    // (Re)build the plots whenever display data OR picker markers change.
+    useEffect(() => {
+      // No data: destroy any existing plots and show nothing.
+      if (!display || display.timeUs.length === 0) {
+        destroyPlots(triggerPlotRef, triggerRef);
+        destroyPlots(receiverPlotRef, receiverRef);
+        return;
       }
-    } else {
-      // Right-click: force the Peak to the click's nearest sample. This
-      // lets the user override the automatic window-peak detection on
-      // noisy data where the algorithm's choice is wrong.
-      const peakIdx = findNearestSampleIndex(time, dataX);
-      emit(peakIdx, "peak");
+
+      const time = display.timeUs;
+      // x-axis span equals the trimmed time range of the current display.
+      const xMin = time[0];
+      // Unknown / out-of-range zoomIndex falls back to 100% (full range).
+      const ratio = ZOOM_PERCENTAGES[zoomIndex] ?? ZOOM_PERCENTAGES[0];
+      const fullSpan = time[time.length - 1] - xMin;
+
+      // Only a zoom-level change (Z key) snaps both charts back to the
+      // left edge; picks, Enter, and file advances keep their scroll.
+      if (prevZoomRef.current !== zoomIndex) {
+        prevZoomRef.current = zoomIndex;
+        triggerFracRef.current = 0;
+        receiverFracRef.current = 0;
+      }
+      // Each chart pans independently inside the same full data span.
+      const trigWin = windowFor(xMin, fullSpan, ratio, triggerFracRef.current);
+      const recvWin = windowFor(xMin, fullSpan, ratio, receiverFracRef.current);
+
+      // Sync the uncontrolled bars' scroll positions from the refs (e.g.
+      // after a Z reset); the resulting scroll event recomputes the same
+      // fraction, so no pan feedback loop occurs.
+      const syncBar = (bar: HTMLDivElement | null, frac: number) => {
+        if (!bar) return;
+        const maxScroll = bar.scrollWidth - bar.clientWidth;
+        if (maxScroll > 0) bar.scrollLeft = frac * maxScroll;
+      };
+      syncBar(triggerBarRef.current, triggerFracRef.current);
+      syncBar(receiverBarRef.current, receiverFracRef.current);
+
+      // Receiver signals are typically a few mV, so the y axis is shown in
+      // mV for readability. Scale the V array into mV once here and pass
+      // the same scaled array to both the uPlot data (which drives the
+      // rendered trace and the auto-ranged y axis) and buildOptions
+      // (which uses it only for an internal y-bounds sanity check).
+      // Internal DisplayWaveform.receiverV stays in V so PickPoint.voltage,
+      // the CSV exporter, and click snapping keep their V-based semantics.
+      const receiverVm = display.receiverV.map((v) => v * 1000);
+
+      // Overlay series: resample the stored previous trace onto the
+      // current axis; nulls outside its span render as uPlot gaps. The
+      // receiver overlay shares the live trace's mV scaling.
+      const prevDisp = prevOverlay?.display ?? null;
+      const hasPrev = !!prevDisp && prevDisp.timeUs.length > 0;
+      const prevTx = hasPrev
+        ? resampleOnto(time, prevDisp!.timeUs, prevDisp!.transmitterV)
+        : null;
+      const prevRxRaw = hasPrev
+        ? resampleOnto(time, prevDisp!.timeUs, prevDisp!.receiverV)
+        : null;
+      const prevRx = prevRxRaw
+        ? prevRxRaw.map((v) => (v == null ? null : v * 1000))
+        : null;
+
+      // uPlot.AlignedData: first array is the shared x-axis, later arrays
+      // are the y values per series (optional faded overlay last).
+      const triggerData: UPlot.AlignedData = [
+        time,
+        display.transmitterV,
+        ...(prevTx ? [prevTx] : []),
+      ];
+      const receiverData: UPlot.AlignedData = [
+        time,
+        receiverVm,
+        ...(prevRx ? [prevRx] : []),
+      ];
+
+      const triggerMarkers = {
+        start: picker.triggerStart,
+        peak: picker.triggerPeak,
+        // Reference pick times drive dashed guides and Δ label lines.
+        prevStartTimeUs: hasPrev
+          ? (prevOverlay!.picks.triggerStart?.timeUs ?? null)
+          : null,
+        prevPeakTimeUs: hasPrev
+          ? (prevOverlay!.picks.triggerPeak?.timeUs ?? null)
+          : null,
+      };
+      const receiverMarkers = {
+        start: picker.receiverStart,
+        peak: picker.receiverPeak,
+        prevStartTimeUs: hasPrev
+          ? (prevOverlay!.picks.receiverStart?.timeUs ?? null)
+          : null,
+        prevPeakTimeUs: hasPrev
+          ? (prevOverlay!.picks.receiverPeak?.timeUs ?? null)
+          : null,
+      };
+
+      // Hosts are flex-sized by CSS; read their real pixel heights so the
+      // canvases fill the viewport-driven boxes. Falls back only when a
+      // host is not measurable (e.g. display:none on first commit).
+      const trigH = triggerRef.current?.clientHeight || FALLBACK_CHART_HEIGHT;
+      const recvH = receiverRef.current?.clientHeight || FALLBACK_CHART_HEIGHT;
+
+      const triggerOpts = buildOptions(
+        "Trigger with gain (V)",
+        "V",
+        trigWin.min,
+        trigWin.max,
+        trigH,
+        display.transmitterV,
+        triggerMarkers,
+        triggerRef.current?.clientWidth ?? 800,
+        prevTx ?? undefined,
+      );
+      const receiverOpts = buildOptions(
+        "Receiver (mV)",
+        "mV",
+        recvWin.min,
+        recvWin.max,
+        recvH,
+        receiverVm,
+        receiverMarkers,
+        receiverRef.current?.clientWidth ?? 800,
+        prevRx ?? undefined,
+      );
+
+      // Always destroy previous instances before creating new ones to
+      // avoid stacked canvases when the data prop replaces a prior chart.
+      destroyPlots(triggerPlotRef, triggerRef);
+      destroyPlots(receiverPlotRef, receiverRef);
+
+      // uPlot constructor: (options, data, mountNode) mounts the chart
+      // synchronously into the given DOM element.
+      if (triggerRef.current) {
+        triggerPlotRef.current = new UPlot(
+          triggerOpts,
+          triggerData,
+          triggerRef.current,
+        );
+        attachPickListeners("trigger", triggerPlotRef.current);
+      }
+      if (receiverRef.current) {
+        receiverPlotRef.current = new UPlot(
+          receiverOpts,
+          receiverData,
+          receiverRef.current,
+        );
+        attachPickListeners("receiver", receiverPlotRef.current);
+      }
+
+      // Cleanup on unmount or before next rebuild: tear down both plots.
+      return () => {
+        destroyPlots(triggerPlotRef, triggerRef);
+        destroyPlots(receiverPlotRef, receiverRef);
+      };
+    }, [display, picker, zoomIndex, prevOverlay]);
+
+    // Watch the chart-host elements and call uPlot.setSize whenever the
+    // container width changes (window resize, tab switch, settings panel
+    // growth, etc). uPlot does not auto-observe its host, so without this
+    // the chart would stay at whatever width it was first built with and
+    // leave empty space on the right of wide panels. Runs once on mount
+    // and disconnects both observers on unmount.
+    useEffect(() => {
+      const handleResize = (
+        plotRef: { current: UPlot | null },
+        entries: ResizeObserverEntry[],
+      ) => {
+        // Host box drives BOTH axes: width tracks the column width and
+        // height tracks the viewport-fit flex layout. Skip the 0-size
+        // transition frames some browsers emit before layout settles;
+        // setSize with 0 would crash uPlot's canvas math. Reading the
+        // HOST's contentRect is correct here — plot.rect returns the
+        // .u-over bbox, which excludes axis/title space and would shrink
+        // the canvas every tick.
+        const rect = entries[0]?.contentRect;
+        const width = rect?.width;
+        const height = rect?.height;
+        // Publish integer-px width changes for spacer sizing; the
+        // functional update skips renders while unchanged.
+        if (width != null && width > 0) {
+          const px = Math.round(width);
+          setTrackW((prev) => (prev === px ? prev : px));
+        }
+        if (
+          plotRef.current &&
+          width != null &&
+          width > 0 &&
+          height != null &&
+          height > 0
+        ) {
+          plotRef.current.setSize({ width, height });
+        }
+      };
+      const triggerObs = new ResizeObserver((entries) =>
+        handleResize(triggerPlotRef, entries),
+      );
+      const receiverObs = new ResizeObserver((entries) =>
+        handleResize(receiverPlotRef, entries),
+      );
+      if (triggerRef.current) triggerObs.observe(triggerRef.current);
+      if (receiverRef.current) receiverObs.observe(receiverRef.current);
+      return () => {
+        triggerObs.disconnect();
+        receiverObs.disconnect();
+      };
+    }, []);
+
+    /**
+     * Attach mousedown + contextmenu listeners to the uPlot overlay div
+     * so left clicks pick Start, right clicks pick Peak, and right-click
+     * inside the chart never opens the browser context menu. Listeners
+     * are stored on the plot instance via closure cleanup is implicit on
+     * destroy since the host DOM (u.over) is removed.
+     */
+    function attachPickListeners(axis: PickAxis, plot: UPlot) {
+      const over = plot.over;
+
+      // Prevent the browser context menu only inside this chart's overlay.
+      const onContext = (e: MouseEvent) => e.preventDefault();
+      over.addEventListener("contextmenu", onContext);
+
+      over.addEventListener("mousedown", (e: MouseEvent) => {
+        // Left button = Start, right button = Peak; ignore middle/other buttons.
+        if (e.button !== 0 && e.button !== 2) return;
+        const kind: PickKind = e.button === 2 ? "peak" : "start";
+        handlePickClick(axis, kind, plot, e);
+      });
     }
-  }
 
-  // Scrollbars enable only when a zoom level actually hides part of the
-  // span; at 100% they stay mounted but inert for a stable layout.
-  const ratioNow = ZOOM_PERCENTAGES[zoomIndex] ?? ZOOM_PERCENTAGES[0];
-  const spanPannable =
-    !!display &&
-    display.timeUs.length >= 2 &&
-    display.timeUs[display.timeUs.length - 1] > display.timeUs[0];
-  const scrollable = spanPannable && ratioNow < 1;
-  // Spacer width makes the native thumb proportional to the visible
-  // share; at 100% it collapses to the track width (no thumb).
-  const spacerWidth =
-    scrollable && trackW > 0 ? Math.round(trackW / ratioNow) : "100%";
+    /**
+     * Convert a mouse click into snapped PickPoint(s) and forward them
+     * to App via onPick. A left-click sets Start AND auto-derives the Peak
+     * for the same axis; a right-click forces the Peak to the clicked
+     * sample so the user can override the automatic peak detection on
+     * noisy data.
+     */
+    function handlePickClick(
+      axis: PickAxis,
+      kind: PickKind,
+      plot: UPlot,
+      e: MouseEvent,
+    ) {
+      const disp = displayRef.current;
+      if (!disp || disp.timeUs.length === 0) return;
+      const rect = plot.over.getBoundingClientRect();
+      // CSS pixel x relative to the plot overlay; ignore clicks outside.
+      const leftPx = e.clientX - rect.left;
+      if (leftPx < 0 || leftPx > rect.width) return;
+      // uPlot.posToVal maps an overlay CSS x back to a data value (µs).
+      const dataX = plot.posToVal(leftPx, "time-us");
+      if (!Number.isFinite(dataX)) return;
 
-  /** Native scroll event: derive the window fraction and pan that chart. */
-  function handleBarScroll(axis: PickAxis, el: HTMLDivElement) {
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    // Not actually scrollable (100% zoom): ignore stray events.
-    if (maxScroll <= 0) return;
-    const frac = el.scrollLeft / maxScroll;
-    if (!Number.isFinite(frac)) return;
-    if (axis === "trigger") triggerFracRef.current = frac;
-    else receiverFracRef.current = frac;
-    applyScroll(axis);
-  }
+      const time = disp.timeUs;
+      const values = axis === "trigger" ? disp.transmitterV : disp.receiverV;
 
-  /**
-   * Pan one chart without rebuilding it: recompute that axis's visible
-   * window from the latest refs and hand it to uPlot via setScale,
-   * which redraws axes, series, and our marker draw hook in place.
-   */
-  function applyScroll(axis: PickAxis) {
-    const plot =
-      axis === "trigger" ? triggerPlotRef.current : receiverPlotRef.current;
-    const disp = displayRef.current;
-    if (!plot || !disp || disp.timeUs.length === 0) return;
-    const t = disp.timeUs;
-    const xMin = t[0];
-    const fullSpan = t[t.length - 1] - xMin;
-    const ratio =
-      ZOOM_PERCENTAGES[zoomIndexRef.current] ?? ZOOM_PERCENTAGES[0];
-    const frac =
-      axis === "trigger" ? triggerFracRef.current : receiverFracRef.current;
-    const win = windowFor(xMin, fullSpan, ratio, frac);
-    // "time-us" matches the custom numeric scale key used by both plots.
-    plot.setScale("time-us", { min: win.min, max: win.max });
-  }
+      // Helper: snap to a given sample index and emit a pick for this axis.
+      const emit = (idx: number, k: PickKind) => {
+        if (idx < 0 || idx >= time.length) return;
+        onPickRef.current(axis, k, {
+          axis,
+          kind: k,
+          index: idx,
+          timeUs: time[idx],
+          voltage: values[idx],
+        });
+      };
 
-  return (
-    <div className="chart-stack">
-      <div className="chart-block">
-        {/* No DOM chart title: the freed height goes straight to the
+      if (kind === "start") {
+        // Left-click: snap Start to nearest sample, then auto-derive Peak.
+        const startIdx = findNearestSampleIndex(time, dataX);
+        emit(startIdx, "start");
+        // Peak uses the µs-width window peak with the current sample dT.
+        if (axis === "trigger") {
+          emit(
+            findTriggerPeakIndex(
+              values,
+              peakWidthUsRef.current,
+              dTUsRef.current,
+            ),
+            "peak",
+          );
+        } else {
+          emit(
+            findReceiverPeakIndex(
+              values,
+              startIdx,
+              peakWidthUsRef.current,
+              dTUsRef.current,
+            ),
+            "peak",
+          );
+        }
+      } else {
+        // Right-click: force the Peak to the click's nearest sample. This
+        // lets the user override the automatic window-peak detection on
+        // noisy data where the algorithm's choice is wrong.
+        const peakIdx = findNearestSampleIndex(time, dataX);
+        emit(peakIdx, "peak");
+      }
+    }
+
+    // Scrollbars enable only when a zoom level actually hides part of the
+    // span; at 100% they stay mounted but inert for a stable layout.
+    const ratioNow = ZOOM_PERCENTAGES[zoomIndex] ?? ZOOM_PERCENTAGES[0];
+    const spanPannable =
+      !!display &&
+      display.timeUs.length >= 2 &&
+      display.timeUs[display.timeUs.length - 1] > display.timeUs[0];
+    const scrollable = spanPannable && ratioNow < 1;
+    // Spacer width makes the native thumb proportional to the visible
+    // share; at 100% it collapses to the track width (no thumb).
+    const spacerWidth =
+      scrollable && trackW > 0 ? Math.round(trackW / ratioNow) : "100%";
+
+    /** Native scroll event: derive the window fraction and pan that chart. */
+    function handleBarScroll(axis: PickAxis, el: HTMLDivElement) {
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      // Not actually scrollable (100% zoom): ignore stray events.
+      if (maxScroll <= 0) return;
+      const frac = el.scrollLeft / maxScroll;
+      if (!Number.isFinite(frac)) return;
+      if (axis === "trigger") triggerFracRef.current = frac;
+      else receiverFracRef.current = frac;
+      applyScroll(axis);
+    }
+
+    /**
+     * Pan one chart without rebuilding it: recompute that axis's visible
+     * window from the latest refs and hand it to uPlot via setScale,
+     * which redraws axes, series, and our marker draw hook in place.
+     */
+    function applyScroll(axis: PickAxis) {
+      const plot =
+        axis === "trigger" ? triggerPlotRef.current : receiverPlotRef.current;
+      const disp = displayRef.current;
+      if (!plot || !disp || disp.timeUs.length === 0) return;
+      const t = disp.timeUs;
+      const xMin = t[0];
+      const fullSpan = t[t.length - 1] - xMin;
+      const ratio =
+        ZOOM_PERCENTAGES[zoomIndexRef.current] ?? ZOOM_PERCENTAGES[0];
+      const frac =
+        axis === "trigger" ? triggerFracRef.current : receiverFracRef.current;
+      const win = windowFor(xMin, fullSpan, ratio, frac);
+      // "time-us" matches the custom numeric scale key used by both plots.
+      plot.setScale("time-us", { min: win.min, max: win.max });
+    }
+
+    return (
+      <div className="chart-stack">
+        <div className="chart-block">
+          {/* No DOM chart title: the freed height goes straight to the
             plots, and the y-axis captions identify each trace. */}
-        <div className="chart-host" ref={triggerRef} />
-        <ChartScrollbar
-          axis="trigger"
-          barRef={triggerBarRef}
-          disabled={!scrollable}
-          spacerWidth={spacerWidth}
-          onScroll={handleBarScroll}
-        />
+          <div className="chart-host" ref={triggerRef} />
+          <ChartScrollbar
+            axis="trigger"
+            barRef={triggerBarRef}
+            disabled={!scrollable}
+            spacerWidth={spacerWidth}
+            onScroll={handleBarScroll}
+          />
+        </div>
+        <div className="chart-block">
+          <div className="chart-host" ref={receiverRef} />
+          <ChartScrollbar
+            axis="receiver"
+            barRef={receiverBarRef}
+            disabled={!scrollable}
+            spacerWidth={spacerWidth}
+            onScroll={handleBarScroll}
+          />
+        </div>
       </div>
-      <div className="chart-block">
-        <div className="chart-host" ref={receiverRef} />
-        <ChartScrollbar
-          axis="receiver"
-          barRef={receiverBarRef}
-          disabled={!scrollable}
-          spacerWidth={spacerWidth}
-          onScroll={handleBarScroll}
-        />
-      </div>
-    </div>
-  );
-});
+    );
+  },
+);
 
 export default WaveformChart;
 
@@ -533,10 +555,7 @@ function ChartScrollbar({
       aria-label={`Pan ${axis === "trigger" ? "Trigger" : "Receiver"} chart horizontally`}
       onScroll={(e) => onScroll(axis, e.currentTarget)}
     >
-      <div
-        className="chart-scrollbar-spacer"
-        style={{ width: spacerWidth }}
-      />
+      <div className="chart-scrollbar-spacer" style={{ width: spacerWidth }} />
     </div>
   );
 }

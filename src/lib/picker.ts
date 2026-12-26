@@ -2,9 +2,9 @@ import type {
   AnalysisResult,
   DisplayWaveform,
   PickAxis,
+  PickerState,
   PickKind,
   PickPoint,
-  PickerState,
   VelocityConfig,
 } from "../types";
 import { resampleOnto } from "./waveform";
@@ -215,11 +215,7 @@ function windowHalfSamples(peakWidthUs: number, dTUs: number): number {
  * Strict > comparison: a tie is NOT a window peak, so the first
  * unique apex wins while equal-value plateaus are skipped.
  */
-function isMaxInWindow(
-  values: number[],
-  i: number,
-  halfW: number,
-): boolean {
+function isMaxInWindow(values: number[], i: number, halfW: number): boolean {
   const lo = Math.max(0, i - halfW);
   const hi = Math.min(values.length - 1, i + halfW);
   const v = values[i];
@@ -253,7 +249,8 @@ export function computeVelocityMps(
   // Block zero and negative effective delta-T: dividing would yield
   // Infinity or a negative velocity, neither of which is physically
   // meaningful for a forward-propagating elastic wave.
-  if (!Number.isFinite(effectiveDeltaTUs) || effectiveDeltaTUs <= 0) return null;
+  if (!Number.isFinite(effectiveDeltaTUs) || effectiveDeltaTUs <= 0)
+    return null;
   return (distanceMm * 1000) / effectiveDeltaTUs;
 }
 
@@ -385,7 +382,8 @@ export function pickerStateFromResult(
       return null;
     }
     const index = findNearestSampleIndex(t, timeUs);
-    const values = axis === "trigger" ? display.transmitterV : display.receiverV;
+    const values =
+      axis === "trigger" ? display.transmitterV : display.receiverV;
     return { axis, kind, index, timeUs: t[index], voltage: values[index] };
   };
   state.triggerStart = snap("trigger", "start", result.triggerStartTimeUs);

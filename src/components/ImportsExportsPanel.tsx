@@ -121,8 +121,7 @@ export default function ImportsExportsPanel({
                 // webkitRelativePath has the form "<folder>/<file>";
                 // the leading segment is the folder name the user picked.
                 const folderName =
-                  list[0].webkitRelativePath.split("/")[0] ||
-                  "selected folder";
+                  list[0].webkitRelativePath.split("/")[0] || "selected folder";
                 onSelectInputFolder(Array.from(list), folderName);
               }
               // Reset value so picking the same folder twice still fires.
@@ -175,10 +174,7 @@ export default function ImportsExportsPanel({
           {outputFolderName ? (
             <div className="output-folder-row">
               <span className="output-folder-label">Output folder:</span>
-              <span
-                className="output-folder-name"
-                title={outputFolderName}
-              >
+              <span className="output-folder-name" title={outputFolderName}>
                 {outputFolderName}
               </span>
               <button

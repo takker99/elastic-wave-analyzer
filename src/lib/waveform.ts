@@ -1,8 +1,4 @@
-import type {
-  RawWaveform,
-  DisplaySettings,
-  DisplayWaveform,
-} from "../types";
+import type { DisplaySettings, DisplayWaveform, RawWaveform } from "../types";
 import { applyReceiverLpf, estimateSamplingRateHz } from "./lpf";
 
 /**

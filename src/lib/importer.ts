@@ -7,10 +7,7 @@ import type {
   ImportVoltageUnit,
   RawWaveform,
 } from "../types";
-import {
-  buildValidatedRaw,
-  RAW_WAVEFORM_ERRORS,
-} from "./waveform";
+import { buildValidatedRaw, RAW_WAVEFORM_ERRORS } from "./waveform";
 
 /**
  * Input-format layer: sniff a file's text with a single generic table
@@ -100,11 +97,7 @@ export function parseWithSpec(
     const txText = cells[spec.transmitterColumn];
     const rxText = cells[spec.receiverColumn];
     // Number("") is 0, so empty cells must be rejected explicitly.
-    if (
-      tText.length === 0 ||
-      txText.length === 0 ||
-      rxText.length === 0
-    ) {
+    if (tText.length === 0 || txText.length === 0 || rxText.length === 0) {
       throw new Error(`Row ${i + 1}: a mapped column is empty.`);
     }
     const t = Number(tText);
@@ -138,10 +131,7 @@ export function parseWithSpec(
  * fast path: the mapped cells must be present and finite on every
  * sampled data row. Cheap on purpose — full parsing happens afterwards.
  */
-export function matchesRememberedSpec(
-  text: string,
-  spec: ImportSpec,
-): boolean {
+export function matchesRememberedSpec(text: string, spec: ImportSpec): boolean {
   const body = stripBom(text);
   const lines = body.split(/\r\n|\r|\n/);
   const maxCol = Math.max(
@@ -150,11 +140,7 @@ export function matchesRememberedSpec(
     spec.receiverColumn,
   );
   let checked = 0;
-  for (
-    let i = spec.skipLines;
-    i < lines.length && checked < 50;
-    i++
-  ) {
+  for (let i = spec.skipLines; i < lines.length && checked < 50; i++) {
     const line = lines[i];
     if (line.trim().length === 0) continue;
     checked++;
@@ -206,10 +192,7 @@ export function matchesMemoHeader(
 }
 
 /** Split one physical line into trimmed cells using the given delimiter. */
-export function splitCells(
-  line: string,
-  delimiter: ImportDelimiter,
-): string[] {
+export function splitCells(line: string, delimiter: ImportDelimiter): string[] {
   // Whitespace mode collapses runs of spaces/tabs (scope printouts).
   return delimiter === "whitespace"
     ? line.trim().split(/\s+/)
@@ -288,9 +271,7 @@ function detectTable(body: string): DetectedImport | null {
     const cells = splitCells(line, bestDelim);
     if (cells.length < bestMedian) return false;
     return (
-      looksNumeric(cells[0]) &&
-      looksNumeric(cells[1]) &&
-      looksNumeric(cells[2])
+      looksNumeric(cells[0]) && looksNumeric(cells[1]) && looksNumeric(cells[2])
     );
   });
   if (dataIdx === -1) return null;
@@ -364,9 +345,7 @@ function detectUnits(
   transmitterVoltageUnit: ImportVoltageUnit;
   receiverVoltageUnit: ImportVoltageUnit;
 } {
-  let timeUnit = columns
-    ? readTimeUnit(columns[roles.timeColumn] ?? "")
-    : null;
+  let timeUnit = columns ? readTimeUnit(columns[roles.timeColumn] ?? "") : null;
   let txUnit: ImportVoltageUnit | null = columns
     ? readVoltageUnit(columns[roles.transmitterColumn] ?? "")
     : null;

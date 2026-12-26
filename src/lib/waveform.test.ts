@@ -3,10 +3,10 @@ import type { RawWaveform } from "../types";
 import {
   buildDisplayWaveform,
   buildValidatedRaw,
+  type DisplayTransformSettings,
   RAW_WAVEFORM_ERRORS,
   resampleOnto,
   validateTrim,
-  type DisplayTransformSettings,
 } from "./waveform";
 
 /** Build a baseline DisplayTransformSettings object with test overrides. */
@@ -27,7 +27,12 @@ function makeSettings(
 
 describe("buildValidatedRaw", () => {
   it("wraps valid strictly increasing arrays into a RawWaveform", () => {
-    const raw = buildValidatedRaw("sample.csv", [0, 1, 2], [0, 0.5, 1], [1, 0, -1]);
+    const raw = buildValidatedRaw(
+      "sample.csv",
+      [0, 1, 2],
+      [0, 0.5, 1],
+      [1, 0, -1],
+    );
     expect(raw).toEqual({
       fileName: "sample.csv",
       timeUs: [0, 1, 2],
@@ -46,24 +51,24 @@ describe("buildValidatedRaw", () => {
   });
 
   it("throws when channel lengths do not match the time array", () => {
-    expect(() => buildValidatedRaw("tx.csv", [0, 1, 2], [0, 1], [0, 1, 2])).toThrow(
-      RAW_WAVEFORM_ERRORS.few,
-    );
-    expect(() => buildValidatedRaw("rx.csv", [0, 1, 2], [0, 1, 2], [0, 1])).toThrow(
-      RAW_WAVEFORM_ERRORS.few,
-    );
+    expect(() =>
+      buildValidatedRaw("tx.csv", [0, 1, 2], [0, 1], [0, 1, 2]),
+    ).toThrow(RAW_WAVEFORM_ERRORS.few);
+    expect(() =>
+      buildValidatedRaw("rx.csv", [0, 1, 2], [0, 1, 2], [0, 1]),
+    ).toThrow(RAW_WAVEFORM_ERRORS.few);
   });
 
   it("throws when time contains duplicate values", () => {
-    expect(() => buildValidatedRaw("dup.csv", [0, 1, 1, 2], [0, 0, 0, 0], [0, 0, 0, 0])).toThrow(
-      RAW_WAVEFORM_ERRORS.monotonic,
-    );
+    expect(() =>
+      buildValidatedRaw("dup.csv", [0, 1, 1, 2], [0, 0, 0, 0], [0, 0, 0, 0]),
+    ).toThrow(RAW_WAVEFORM_ERRORS.monotonic);
   });
 
   it("throws when time decreases", () => {
-    expect(() => buildValidatedRaw("dec.csv", [0, 2, 1], [0, 0, 0], [0, 0, 0])).toThrow(
-      RAW_WAVEFORM_ERRORS.monotonic,
-    );
+    expect(() =>
+      buildValidatedRaw("dec.csv", [0, 2, 1], [0, 0, 0], [0, 0, 0]),
+    ).toThrow(RAW_WAVEFORM_ERRORS.monotonic);
   });
 });
 
@@ -102,7 +107,10 @@ describe("buildDisplayWaveform", () => {
       transmitterVRaw: [1, -2, 3],
       receiverVRaw: [4, -5, 6],
     };
-    const display = buildDisplayWaveform(raw, makeSettings({ amplitudeGain: 2.5 }));
+    const display = buildDisplayWaveform(
+      raw,
+      makeSettings({ amplitudeGain: 2.5 }),
+    );
     expect(display.transmitterV).toEqual([2.5, -5, 7.5]);
     expect(display.receiverV).toEqual([4, -5, 6]);
   });
@@ -187,25 +195,35 @@ describe("buildDisplayWaveform", () => {
 describe("validateTrim", () => {
   it("returns null when trim is disabled even if start >= end", () => {
     expect(
-      validateTrim(makeSettings({ trimEnabled: false, trimStartUs: 5, trimEndUs: 5 })),
+      validateTrim(
+        makeSettings({ trimEnabled: false, trimStartUs: 5, trimEndUs: 5 }),
+      ),
     ).toBeNull();
     expect(
-      validateTrim(makeSettings({ trimEnabled: false, trimStartUs: 10, trimEndUs: 5 })),
+      validateTrim(
+        makeSettings({ trimEnabled: false, trimStartUs: 10, trimEndUs: 5 }),
+      ),
     ).toBeNull();
   });
 
   it("returns null when trim is enabled and start < end", () => {
     expect(
-      validateTrim(makeSettings({ trimEnabled: true, trimStartUs: 1, trimEndUs: 5 })),
+      validateTrim(
+        makeSettings({ trimEnabled: true, trimStartUs: 1, trimEndUs: 5 }),
+      ),
     ).toBeNull();
   });
 
   it("returns an error message when trim is enabled and start >= end", () => {
     expect(
-      validateTrim(makeSettings({ trimEnabled: true, trimStartUs: 5, trimEndUs: 5 })),
+      validateTrim(
+        makeSettings({ trimEnabled: true, trimStartUs: 5, trimEndUs: 5 }),
+      ),
     ).toBe("Trim start must be earlier than trim end (µs).");
     expect(
-      validateTrim(makeSettings({ trimEnabled: true, trimStartUs: 6, trimEndUs: 5 })),
+      validateTrim(
+        makeSettings({ trimEnabled: true, trimStartUs: 6, trimEndUs: 5 }),
+      ),
     ).toBe("Trim start must be earlier than trim end (µs).");
   });
 });

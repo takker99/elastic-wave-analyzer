@@ -53,9 +53,7 @@ export function formatNumberCell(
  * in-app results table. Passing null (an unprocessed queue row) emits
  * empty numeric cells so pending files render as blank rows.
  */
-export function formatAnalysisResultCells(
-  r: AnalysisResult | null,
-): string[] {
+export function formatAnalysisResultCells(r: AnalysisResult | null): string[] {
   if (!r) {
     // Header minus File_Name: every value cell empty.
     return ["", ...RESULTS_CSV_HEADER.slice(1).map(() => "")];

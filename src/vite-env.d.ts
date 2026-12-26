@@ -43,12 +43,26 @@ interface FileSystemHandle {
 interface Window {
   showDirectoryPicker(options?: {
     mode?: "read" | "readwrite";
-    startIn?: FileSystemHandle | "desktop" | "documents" | "downloads" | "music" | "pictures" | "videos";
+    startIn?:
+      | FileSystemHandle
+      | "desktop"
+      | "documents"
+      | "downloads"
+      | "music"
+      | "pictures"
+      | "videos";
   }): Promise<FileSystemDirectoryHandle>;
 
   showSaveFilePicker(options?: {
     suggestedName?: string;
-    startIn?: FileSystemHandle | "desktop" | "documents" | "downloads" | "music" | "pictures" | "videos";
+    startIn?:
+      | FileSystemHandle
+      | "desktop"
+      | "documents"
+      | "downloads"
+      | "music"
+      | "pictures"
+      | "videos";
     types?: Array<{
       description?: string;
       accept: Record<string, string[]>;

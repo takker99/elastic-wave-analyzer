@@ -267,7 +267,9 @@ export default function SettingsPanel({ settings, onSettingsChange }: Props) {
             settings.ccEnabled ? " is-on" : ""
           }`}
         >
-          <h3 className="settings-inline-heading">Receiver cross-correlation</h3>
+          <h3 className="settings-inline-heading">
+            Receiver cross-correlation
+          </h3>
           <ToggleSwitch
             checked={settings.ccEnabled}
             onChange={(v) => update({ ccEnabled: v })}

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  LPF_ORDER,
   applyReceiverLpf,
   designButterLowpassSos,
   estimateSamplingRateHz,
+  LPF_ORDER,
   validateLpf,
 } from "./lpf";
 

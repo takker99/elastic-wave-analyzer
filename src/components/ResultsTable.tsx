@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { RESULTS_CSV_HEADER, formatAnalysisResultCells } from "../lib/exporter";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { formatAnalysisResultCells, RESULTS_CSV_HEADER } from "../lib/exporter";
 import type { AnalysisResult } from "../types";
 
 /** One merged row: a queue entry joined with its result (if any). */
@@ -97,9 +97,7 @@ export default function ResultsTable({ rows, onOpenEntry }: Props) {
    * One delegated handler for every row, so rows need no per-row
    * callback prop and stay memoized across advances.
    */
-  const handleDoubleClick = (
-    e: React.MouseEvent<HTMLTableSectionElement>,
-  ) => {
+  const handleDoubleClick = (e: React.MouseEvent<HTMLTableSectionElement>) => {
     const tr = (e.target as HTMLElement).closest<HTMLElement>(
       "tr[data-entry-id]",
     );
@@ -125,8 +123,7 @@ export default function ResultsTable({ rows, onOpenEntry }: Props) {
   const padTop = items.length > 0 ? items[0].start - theadHeight : 0;
   const padBottom =
     items.length > 0
-      ? virtualizer.getTotalSize() -
-        (items[items.length - 1].end - theadHeight)
+      ? virtualizer.getTotalSize() - (items[items.length - 1].end - theadHeight)
       : 0;
 
   return (
@@ -136,7 +133,11 @@ export default function ResultsTable({ rows, onOpenEntry }: Props) {
           <thead ref={theadRef}>
             <tr>
               {/* Narrow status column: header intentionally blank. */}
-              <th scope="col" className="results-table-status" aria-label="Status" />
+              <th
+                scope="col"
+                className="results-table-status"
+                aria-label="Status"
+              />
               {RESULTS_CSV_HEADER.map((h) => (
                 <th key={h} scope="col">
                   {h}
@@ -169,7 +170,10 @@ export default function ResultsTable({ rows, onOpenEntry }: Props) {
             })}
             {/* Only render a spacer when rows are actually hidden below. */}
             {padBottom > 0 ? (
-              <tr className="results-table-spacer" style={{ height: padBottom }}>
+              <tr
+                className="results-table-spacer"
+                style={{ height: padBottom }}
+              >
                 <td colSpan={RESULTS_CSV_HEADER.length + 1} />
               </tr>
             ) : null}

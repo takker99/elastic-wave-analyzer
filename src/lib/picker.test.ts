@@ -88,8 +88,12 @@ describe("findTriggerStartByThreshold", () => {
   it("returns -1 for empty input or non-finite threshold", () => {
     expect(findTriggerStartByThreshold([], 0.5)).toBe(-1);
     expect(findTriggerStartByThreshold([0, 1, 2], Number.NaN)).toBe(-1);
-    expect(findTriggerStartByThreshold([0, 1, 2], Number.POSITIVE_INFINITY)).toBe(-1);
-    expect(findTriggerStartByThreshold([0, 1, 2], Number.NEGATIVE_INFINITY)).toBe(-1);
+    expect(
+      findTriggerStartByThreshold([0, 1, 2], Number.POSITIVE_INFINITY),
+    ).toBe(-1);
+    expect(
+      findTriggerStartByThreshold([0, 1, 2], Number.NEGATIVE_INFINITY),
+    ).toBe(-1);
   });
 
   it("returns the first sample at or above the threshold", () => {
@@ -170,11 +174,29 @@ describe("crossCorrelateDeltaUs", () => {
   it("recovers positive and negative time shifts in µs", () => {
     // +3 samples later at 2 µs/sample => +6 µs.
     expect(
-      crossCorrelateDeltaUs(timeUs, shift(pulse, 3), timeUs, pulse, 15, 20, 20, dtUs),
+      crossCorrelateDeltaUs(
+        timeUs,
+        shift(pulse, 3),
+        timeUs,
+        pulse,
+        15,
+        20,
+        20,
+        dtUs,
+      ),
     ).toBe(6);
     // -2 samples earlier at 2 µs/sample => -4 µs.
     expect(
-      crossCorrelateDeltaUs(timeUs, shift(pulse, -2), timeUs, pulse, 15, 20, 20, dtUs),
+      crossCorrelateDeltaUs(
+        timeUs,
+        shift(pulse, -2),
+        timeUs,
+        pulse,
+        15,
+        20,
+        20,
+        dtUs,
+      ),
     ).toBe(-4);
   });
 
@@ -182,20 +204,50 @@ describe("crossCorrelateDeltaUs", () => {
     const shifted = shift(pulse, 2).map((v) => v * 7.5 + 12.3);
     const refScaled = pulse.map((v) => v * 0.2 - 3.1);
     expect(
-      crossCorrelateDeltaUs(timeUs, shifted, timeUs, refScaled, 15, 20, 20, dtUs),
+      crossCorrelateDeltaUs(
+        timeUs,
+        shifted,
+        timeUs,
+        refScaled,
+        15,
+        20,
+        20,
+        dtUs,
+      ),
     ).toBe(4);
   });
 
   it("returns null for flat signals, too few samples, or invalid dtUs", () => {
     const flat = new Array<number>(timeUs.length).fill(5);
-    expect(crossCorrelateDeltaUs(timeUs, flat, timeUs, pulse, 15, 20, 20, dtUs)).toBeNull();
-    expect(crossCorrelateDeltaUs(timeUs, pulse, timeUs, flat, 15, 20, 20, dtUs)).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(timeUs, flat, timeUs, pulse, 15, 20, 20, dtUs),
+    ).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(timeUs, pulse, timeUs, flat, 15, 20, 20, dtUs),
+    ).toBeNull();
     // Window [15, 15] holds no samples (< 2).
-    expect(crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 0, 0, dtUs)).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 0, 0, dtUs),
+    ).toBeNull();
     // Invalid dtUs values return null.
-    expect(crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 20, 20, 0)).toBeNull();
-    expect(crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 20, 20, -1)).toBeNull();
-    expect(crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 20, 20, Number.NaN)).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 20, 20, 0),
+    ).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(timeUs, pulse, timeUs, pulse, 15, 20, 20, -1),
+    ).toBeNull();
+    expect(
+      crossCorrelateDeltaUs(
+        timeUs,
+        pulse,
+        timeUs,
+        pulse,
+        15,
+        20,
+        20,
+        Number.NaN,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -289,7 +341,9 @@ describe("isConfirmedResult", () => {
       "a.csv",
     );
     expect(isConfirmedResult(confirmed)).toBe(true);
-    expect(isConfirmedResult({ ...confirmed, receiverPeakTimeUs: null })).toBe(false);
+    expect(isConfirmedResult({ ...confirmed, receiverPeakTimeUs: null })).toBe(
+      false,
+    );
   });
 });
 
@@ -306,7 +360,11 @@ describe("pickerStateFromResult", () => {
       "a.csv",
     );
     expect(
-      pickerStateFromResult(result, { timeUs: [], transmitterV: [], receiverV: [] }),
+      pickerStateFromResult(result, {
+        timeUs: [],
+        transmitterV: [],
+        receiverV: [],
+      }),
     ).toEqual(emptyPickerState());
   });
 
@@ -321,9 +379,21 @@ describe("pickerStateFromResult", () => {
       receiverPeakTimeUs: 50,
     };
     expect(pickerStateFromResult(result, display)).toEqual({
-      triggerStart: { axis: "trigger", kind: "start", index: 1, timeUs: 10, voltage: 0.5 },
+      triggerStart: {
+        axis: "trigger",
+        kind: "start",
+        index: 1,
+        timeUs: 10,
+        voltage: 0.5,
+      },
       triggerPeak: null,
-      receiverStart: { axis: "receiver", kind: "start", index: 3, timeUs: 30, voltage: 0.9 },
+      receiverStart: {
+        axis: "receiver",
+        kind: "start",
+        index: 3,
+        timeUs: 30,
+        voltage: 0.9,
+      },
       receiverPeak: null,
       isConfirmed: false,
       isCanceled: false,

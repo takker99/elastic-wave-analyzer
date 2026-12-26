@@ -1,8 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  parseWithSpec,
-  splitCells,
-} from "../lib/importer";
+import { parseWithSpec, splitCells } from "../lib/importer";
 import type { ImportDelimiter, ImportSpec } from "../types";
 
 /**
@@ -89,11 +86,7 @@ export default function ImportMappingDialog({
     if (firstFile) {
       const lines = firstFile.text.split(/\r\n|\r|\n/);
       let seen = 0;
-      for (
-        let i = spec.skipLines;
-        i < lines.length && seen < 200;
-        i++
-      ) {
+      for (let i = spec.skipLines; i < lines.length && seen < 200; i++) {
         const line = lines[i];
         if (line.trim().length === 0) continue;
         seen++;
@@ -243,16 +236,14 @@ export default function ImportMappingDialog({
           </label>
 
           <label className="field">
-            <span className="field-label">
-              Voltage unit for transmitter
-            </span>
+            <span className="field-label">Voltage unit for transmitter</span>
             <select
               className="mapping-select"
               value={spec.transmitterVoltageUnit}
               onChange={(e) =>
                 patch({
-                  transmitterVoltageUnit:
-                    e.target.value as ImportSpec["transmitterVoltageUnit"],
+                  transmitterVoltageUnit: e.target
+                    .value as ImportSpec["transmitterVoltageUnit"],
                 })
               }
             >
@@ -268,8 +259,8 @@ export default function ImportMappingDialog({
               value={spec.receiverVoltageUnit}
               onChange={(e) =>
                 patch({
-                  receiverVoltageUnit:
-                    e.target.value as ImportSpec["receiverVoltageUnit"],
+                  receiverVoltageUnit: e.target
+                    .value as ImportSpec["receiverVoltageUnit"],
                 })
               }
             >
@@ -295,9 +286,8 @@ export default function ImportMappingDialog({
           preview.ok ? (
             <div className="mapping-preview">
               <p className="mapping-stats">
-                {preview.raw.timeUs.length.toLocaleString()} samples ·{" "}
-                span {fmt(preview.spanUs)} µs · ≈{fmt(preview.dtUs)} µs
-                {" "}per sample
+                {preview.raw.timeUs.length.toLocaleString()} samples · span{" "}
+                {fmt(preview.spanUs)} µs · ≈{fmt(preview.dtUs)} µs per sample
               </p>
               <table className="mapping-table">
                 <thead>
@@ -333,9 +323,7 @@ export default function ImportMappingDialog({
             onClick={() => onConfirm(spec)}
             disabled={applyBlocked}
           >
-            {editMode
-              ? "Save mapping"
-              : "Apply mapping and load"}
+            {editMode ? "Save mapping" : "Apply mapping and load"}
           </button>
         </div>
       </div>

@@ -60,7 +60,8 @@ function openDb(): Promise<IDBDatabase> {
 function awaitRequest<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
+    req.onerror = () =>
+      reject(req.error ?? new Error("IndexedDB request failed"));
   });
 }
 
@@ -82,7 +83,8 @@ export async function saveFolderHandle(
   await awaitRequest(store.put(record));
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
+    tx.onerror = () =>
+      reject(tx.error ?? new Error("IndexedDB transaction failed"));
   });
 }
 
@@ -107,10 +109,10 @@ export async function loadFolderHandle(
   // Permission is the only thing that can fail at restore time:
   // a stored handle is useless if the browser decides the user
   // revoked access in between sessions.
-  if (await handle.queryPermission({ mode: "readwrite" }) === "granted") {
+  if ((await handle.queryPermission({ mode: "readwrite" })) === "granted") {
     return handle;
   }
-  if (await handle.requestPermission({ mode: "readwrite" }) === "granted") {
+  if ((await handle.requestPermission({ mode: "readwrite" })) === "granted") {
     return handle;
   }
   return null;

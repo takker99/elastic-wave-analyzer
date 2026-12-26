@@ -31,7 +31,7 @@
   - Numeric calculations and unit conversions (explain the formula and units)
   - Library-specific APIs such as uPlot calls
 - Do not comment obvious assignments or standard React/TypeScript syntax.
-- Prefer explaining *why* over *what* when the code is self-explanatory.
+- Prefer explaining _why_ over _what_ when the code is self-explanatory.
 - Keep comments concise (one line where possible, two lines maximum per block).
 - Do not leave commented-out code in the final commit.
 

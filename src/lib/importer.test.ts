@@ -7,9 +7,9 @@ import {
   matchesMemoHeader,
   matchesRememberedSpec,
   parseWithSpec,
+  STANDARD_CSV_SPEC,
   specsEqual,
   splitCells,
-  STANDARD_CSV_SPEC,
 } from "./importer";
 import { RAW_WAVEFORM_ERRORS } from "./waveform";
 
@@ -110,13 +110,9 @@ describe("guessImportSpec", () => {
 
     // A single voltage unit token in metadata fills both channel slots.
     const singleMeta = guessImportSpec(
-      [
-        "Time Units,us",
-        "Vertical Unit,mV",
-        "t,ch1,ch2",
-        "0,1,2",
-        "1,3,4",
-      ].join("\n"),
+      ["Time Units,us", "Vertical Unit,mV", "t,ch1,ch2", "0,1,2", "1,3,4"].join(
+        "\n",
+      ),
     );
     expect(singleMeta?.spec.timeUnit).toBe("us");
     expect(singleMeta?.spec.transmitterVoltageUnit).toBe("mV");
@@ -201,9 +197,9 @@ describe("parseWithSpec", () => {
 
   it("rejects short rows with 1-based row number and required column count", () => {
     const text = "h1,h2,h3\n0,1,2\n1,3\n";
-    expect(() =>
-      parseWithSpec(text, "short.csv", STANDARD_CSV_SPEC),
-    ).toThrow(/Row 3: found 2 cell\(s\).*column 3/);
+    expect(() => parseWithSpec(text, "short.csv", STANDARD_CSV_SPEC)).toThrow(
+      /Row 3: found 2 cell\(s\).*column 3/,
+    );
   });
 
   it("rejects empty mapped cells instead of coercing them to zero", () => {
@@ -216,9 +212,9 @@ describe("parseWithSpec", () => {
   it("rejects non-finite numeric values", () => {
     for (const bad of ["NaN", "Infinity", "-Infinity", "abc"]) {
       const text = `h1,h2,h3\n0,1,2\n1,${bad},4\n`;
-      expect(() =>
-        parseWithSpec(text, "bad.csv", STANDARD_CSV_SPEC),
-      ).toThrow(/Row 3: mapped columns are not finite numbers/);
+      expect(() => parseWithSpec(text, "bad.csv", STANDARD_CSV_SPEC)).toThrow(
+        /Row 3: mapped columns are not finite numbers/,
+      );
     }
   });
 
@@ -252,7 +248,9 @@ describe("matchesRememberedSpec", () => {
   });
 
   it("returns false for empty data, short rows, or non-finite values", () => {
-    expect(matchesRememberedSpec("h1,h2,h3\n\n", STANDARD_CSV_SPEC)).toBe(false);
+    expect(matchesRememberedSpec("h1,h2,h3\n\n", STANDARD_CSV_SPEC)).toBe(
+      false,
+    );
     expect(matchesRememberedSpec("h1,h2,h3\n0,1\n", STANDARD_CSV_SPEC)).toBe(
       false,
     );
