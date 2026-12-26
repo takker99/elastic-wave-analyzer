@@ -210,11 +210,13 @@ export default function ImportMappingDialog({
                 value={spec[key]}
                 onChange={(e) => patch({ [key]: Number(e.target.value) })}
               >
-                {Array.from({ length: maxColumn + 1 }, (_, i) => (
-                  <option key={i} value={i}>
-                    {i + 1}. {columnLabel(i)}
-                  </option>
-                ))}
+                {Array.from({ length: maxColumn + 1 }, (_, n) => n).map(
+                  (col) => (
+                    <option key={col} value={col}>
+                      {col + 1}. {columnLabel(col)}
+                    </option>
+                  ),
+                )}
               </select>
             </label>
           ))}
@@ -299,7 +301,7 @@ export default function ImportMappingDialog({
                 </thead>
                 <tbody>
                   {preview.raw.timeUs.slice(0, 5).map((t, i) => (
-                    <tr key={i}>
+                    <tr key={t}>
                       <td>{t.toFixed(3)}</td>
                       <td>{preview.raw.transmitterVRaw[i].toExponential(3)}</td>
                       <td>{preview.raw.receiverVRaw[i].toExponential(3)}</td>
@@ -380,44 +382,48 @@ function FilePreview({
         {fileName} — first {lines.length} of {total} lines
       </div>
       <div className="preview-lines">
-        {lines.map((line, i) => {
-          const lineNo = i + 1;
-          if (line.trim().length === 0) {
+        {lines
+          .map((text, idx) => ({ lineNo: idx + 1, text }))
+          .map(({ lineNo, text: line }) => {
+            if (line.trim().length === 0) {
+              return (
+                <div className="preview-line line-blank" key={lineNo}>
+                  <span className="preview-lineno">{lineNo}</span>
+                </div>
+              );
+            }
+            // Lines above skipLines are metadata the parser ignores.
+            if (lineNo - 1 < spec.skipLines) {
+              return (
+                <div className="preview-line line-skipped" key={lineNo}>
+                  <span className="preview-lineno">{lineNo}</span>
+                  <span className="preview-text">{line}</span>
+                </div>
+              );
+            }
+            const cells = splitCells(line, spec.delimiter).map((text, col) => ({
+              col,
+              text,
+            }));
+            // A data row without all mapped columns cannot parse.
+            const short = cells.length <= maxCol;
             return (
-              <div className="preview-line line-blank" key={i}>
+              <div
+                className={`preview-line ${short ? "line-short" : "line-data"}`}
+                key={lineNo}
+              >
                 <span className="preview-lineno">{lineNo}</span>
+                <span className="preview-text">
+                  {cells.map(({ col, text: cellText }) => (
+                    <span key={col}>
+                      {col > 0 ? joiner : ""}
+                      <span className={cellClass(col)}>{cellText}</span>
+                    </span>
+                  ))}
+                </span>
               </div>
             );
-          }
-          // Lines above skipLines are metadata the parser ignores.
-          if (i < spec.skipLines) {
-            return (
-              <div className="preview-line line-skipped" key={i}>
-                <span className="preview-lineno">{lineNo}</span>
-                <span className="preview-text">{line}</span>
-              </div>
-            );
-          }
-          const cells = splitCells(line, spec.delimiter);
-          // A data row without all mapped columns cannot parse.
-          const short = cells.length <= maxCol;
-          return (
-            <div
-              className={`preview-line ${short ? "line-short" : "line-data"}`}
-              key={i}
-            >
-              <span className="preview-lineno">{lineNo}</span>
-              <span className="preview-text">
-                {cells.map((c, ci) => (
-                  <span key={ci}>
-                    {ci > 0 ? joiner : ""}
-                    <span className={cellClass(ci)}>{c}</span>
-                  </span>
-                ))}
-              </span>
-            </div>
-          );
-        })}
+          })}
       </div>
       <div className="preview-legend">
         <span className="legend-item">

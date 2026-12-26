@@ -1,6 +1,7 @@
 import {
   forwardRef,
   type RefObject,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -130,14 +131,103 @@ const WaveformChart = forwardRef<WaveformChartHandle, Props>(
     const receiverFracRef = useRef(0);
     // Scroll-proxy containers whose native horizontal bar pans the chart;
     // programmatic resets (Z key) write scrollLeft directly.
-    const triggerBarRef = useRef<HTMLDivElement>(null);
-    const receiverBarRef = useRef<HTMLDivElement>(null);
+    const triggerBarRef = useRef<HTMLElement>(null);
+    const receiverBarRef = useRef<HTMLElement>(null);
     // Measured host width drives the scrollbar spacer so the native thumb
     // size reflects the visible-to-total ratio.
     const [trackW, setTrackW] = useState(0);
     // Previous zoom level: only a zoom change (Z key) snaps both charts
     // back to the left edge, never picks / Enter / file advances.
     const prevZoomRef = useRef(zoomIndex);
+
+    /**
+     * Attach mousedown + contextmenu listeners to the uPlot overlay div
+     * so left clicks pick Start, right clicks pick Peak, and right-click
+     * inside the chart never opens the browser context menu. Listeners
+     * are stored on the plot instance via closure cleanup is implicit on
+     * destroy since the host DOM (u.over) is removed.
+     */
+    const attachPickListeners = useCallback((axis: PickAxis, plot: UPlot) => {
+      const over = plot.over;
+
+      // Prevent the browser context menu only inside this chart's overlay.
+      const onContext = (e: MouseEvent) => e.preventDefault();
+      over.addEventListener("contextmenu", onContext);
+
+      /**
+       * Convert a mouse click into snapped PickPoint(s) and forward them
+       * to App via onPick. A left-click sets Start AND auto-derives the Peak
+       * for the same axis; a right-click forces the Peak to the clicked
+       * sample so the user can override the automatic peak detection on
+       * noisy data.
+       */
+      const handlePickClick = (kind: PickKind, e: MouseEvent) => {
+        const disp = displayRef.current;
+        if (!disp || disp.timeUs.length === 0) return;
+        const rect = plot.over.getBoundingClientRect();
+        // CSS pixel x relative to the plot overlay; ignore clicks outside.
+        const leftPx = e.clientX - rect.left;
+        if (leftPx < 0 || leftPx > rect.width) return;
+        // uPlot.posToVal maps an overlay CSS x back to a data value (µs).
+        const dataX = plot.posToVal(leftPx, "time-us");
+        if (!Number.isFinite(dataX)) return;
+
+        const time = disp.timeUs;
+        const values = axis === "trigger" ? disp.transmitterV : disp.receiverV;
+
+        // Helper: snap to a given sample index and emit a pick for this axis.
+        const emit = (idx: number, k: PickKind) => {
+          if (idx < 0 || idx >= time.length) return;
+          onPickRef.current(axis, k, {
+            axis,
+            kind: k,
+            index: idx,
+            timeUs: time[idx],
+            voltage: values[idx],
+          });
+        };
+
+        if (kind === "start") {
+          // Left-click: snap Start to nearest sample, then auto-derive Peak.
+          const startIdx = findNearestSampleIndex(time, dataX);
+          emit(startIdx, "start");
+          // Peak uses the µs-width window peak with the current sample dT.
+          if (axis === "trigger") {
+            emit(
+              findTriggerPeakIndex(
+                values,
+                peakWidthUsRef.current,
+                dTUsRef.current,
+              ),
+              "peak",
+            );
+          } else {
+            emit(
+              findReceiverPeakIndex(
+                values,
+                startIdx,
+                peakWidthUsRef.current,
+                dTUsRef.current,
+              ),
+              "peak",
+            );
+          }
+        } else {
+          // Right-click: force the Peak to the click's nearest sample. This
+          // lets the user override the automatic window-peak detection on
+          // noisy data where the algorithm's choice is wrong.
+          const peakIdx = findNearestSampleIndex(time, dataX);
+          emit(peakIdx, "peak");
+        }
+      };
+
+      over.addEventListener("mousedown", (e: MouseEvent) => {
+        // Left button = Start, right button = Peak; ignore middle/other buttons.
+        if (e.button !== 0 && e.button !== 2) return;
+        const kind: PickKind = e.button === 2 ? "peak" : "start";
+        handlePickClick(kind, e);
+      });
+    }, []);
 
     // (Re)build the plots whenever display data OR picker markers change.
     useEffect(() => {
@@ -169,7 +259,7 @@ const WaveformChart = forwardRef<WaveformChartHandle, Props>(
       // Sync the uncontrolled bars' scroll positions from the refs (e.g.
       // after a Z reset); the resulting scroll event recomputes the same
       // fraction, so no pan feedback loop occurs.
-      const syncBar = (bar: HTMLDivElement | null, frac: number) => {
+      const syncBar = (bar: HTMLElement | null, frac: number) => {
         if (!bar) return;
         const maxScroll = bar.scrollWidth - bar.clientWidth;
         if (maxScroll > 0) bar.scrollLeft = frac * maxScroll;
@@ -294,7 +384,7 @@ const WaveformChart = forwardRef<WaveformChartHandle, Props>(
         destroyPlots(triggerPlotRef, triggerRef);
         destroyPlots(receiverPlotRef, receiverRef);
       };
-    }, [display, picker, zoomIndex, prevOverlay]);
+    }, [display, picker, zoomIndex, prevOverlay, attachPickListeners]);
 
     // Watch the chart-host elements and call uPlot.setSize whenever the
     // container width changes (window resize, tab switch, settings panel
@@ -347,100 +437,6 @@ const WaveformChart = forwardRef<WaveformChartHandle, Props>(
       };
     }, []);
 
-    /**
-     * Attach mousedown + contextmenu listeners to the uPlot overlay div
-     * so left clicks pick Start, right clicks pick Peak, and right-click
-     * inside the chart never opens the browser context menu. Listeners
-     * are stored on the plot instance via closure cleanup is implicit on
-     * destroy since the host DOM (u.over) is removed.
-     */
-    function attachPickListeners(axis: PickAxis, plot: UPlot) {
-      const over = plot.over;
-
-      // Prevent the browser context menu only inside this chart's overlay.
-      const onContext = (e: MouseEvent) => e.preventDefault();
-      over.addEventListener("contextmenu", onContext);
-
-      over.addEventListener("mousedown", (e: MouseEvent) => {
-        // Left button = Start, right button = Peak; ignore middle/other buttons.
-        if (e.button !== 0 && e.button !== 2) return;
-        const kind: PickKind = e.button === 2 ? "peak" : "start";
-        handlePickClick(axis, kind, plot, e);
-      });
-    }
-
-    /**
-     * Convert a mouse click into snapped PickPoint(s) and forward them
-     * to App via onPick. A left-click sets Start AND auto-derives the Peak
-     * for the same axis; a right-click forces the Peak to the clicked
-     * sample so the user can override the automatic peak detection on
-     * noisy data.
-     */
-    function handlePickClick(
-      axis: PickAxis,
-      kind: PickKind,
-      plot: UPlot,
-      e: MouseEvent,
-    ) {
-      const disp = displayRef.current;
-      if (!disp || disp.timeUs.length === 0) return;
-      const rect = plot.over.getBoundingClientRect();
-      // CSS pixel x relative to the plot overlay; ignore clicks outside.
-      const leftPx = e.clientX - rect.left;
-      if (leftPx < 0 || leftPx > rect.width) return;
-      // uPlot.posToVal maps an overlay CSS x back to a data value (µs).
-      const dataX = plot.posToVal(leftPx, "time-us");
-      if (!Number.isFinite(dataX)) return;
-
-      const time = disp.timeUs;
-      const values = axis === "trigger" ? disp.transmitterV : disp.receiverV;
-
-      // Helper: snap to a given sample index and emit a pick for this axis.
-      const emit = (idx: number, k: PickKind) => {
-        if (idx < 0 || idx >= time.length) return;
-        onPickRef.current(axis, k, {
-          axis,
-          kind: k,
-          index: idx,
-          timeUs: time[idx],
-          voltage: values[idx],
-        });
-      };
-
-      if (kind === "start") {
-        // Left-click: snap Start to nearest sample, then auto-derive Peak.
-        const startIdx = findNearestSampleIndex(time, dataX);
-        emit(startIdx, "start");
-        // Peak uses the µs-width window peak with the current sample dT.
-        if (axis === "trigger") {
-          emit(
-            findTriggerPeakIndex(
-              values,
-              peakWidthUsRef.current,
-              dTUsRef.current,
-            ),
-            "peak",
-          );
-        } else {
-          emit(
-            findReceiverPeakIndex(
-              values,
-              startIdx,
-              peakWidthUsRef.current,
-              dTUsRef.current,
-            ),
-            "peak",
-          );
-        }
-      } else {
-        // Right-click: force the Peak to the click's nearest sample. This
-        // lets the user override the automatic window-peak detection on
-        // noisy data where the algorithm's choice is wrong.
-        const peakIdx = findNearestSampleIndex(time, dataX);
-        emit(peakIdx, "peak");
-      }
-    }
-
     // Scrollbars enable only when a zoom level actually hides part of the
     // span; at 100% they stay mounted but inert for a stable layout.
     const ratioNow = ZOOM_PERCENTAGES[zoomIndex] ?? ZOOM_PERCENTAGES[0];
@@ -455,7 +451,7 @@ const WaveformChart = forwardRef<WaveformChartHandle, Props>(
       scrollable && trackW > 0 ? Math.round(trackW / ratioNow) : "100%";
 
     /** Native scroll event: derive the window fraction and pan that chart. */
-    function handleBarScroll(axis: PickAxis, el: HTMLDivElement) {
+    function handleBarScroll(axis: PickAxis, el: HTMLElement) {
       const maxScroll = el.scrollWidth - el.clientWidth;
       // Not actually scrollable (100% zoom): ignore stray events.
       if (maxScroll <= 0) return;
@@ -529,11 +525,11 @@ type ChartMarkers = {
 
 type ChartScrollbarProps = {
   axis: PickAxis;
-  barRef: RefObject<HTMLDivElement | null>;
+  barRef: RefObject<HTMLElement | null>;
   disabled: boolean;
   /** Spacer px width; the string "100%" collapses the thumb at 100%. */
   spacerWidth: number | string;
-  onScroll: (axis: PickAxis, el: HTMLDivElement) => void;
+  onScroll: (axis: PickAxis, el: HTMLElement) => void;
 };
 
 /**
@@ -549,14 +545,14 @@ function ChartScrollbar({
   onScroll,
 }: ChartScrollbarProps) {
   return (
-    <div
+    <section
       ref={barRef}
       className={`chart-scrollbar${disabled ? " is-disabled" : ""}`}
       aria-label={`Pan ${axis === "trigger" ? "Trigger" : "Receiver"} chart horizontally`}
       onScroll={(e) => onScroll(axis, e.currentTarget)}
     >
       <div className="chart-scrollbar-spacer" style={{ width: spacerWidth }} />
-    </div>
+    </section>
   );
 }
 

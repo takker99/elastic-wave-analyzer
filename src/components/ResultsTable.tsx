@@ -86,6 +86,7 @@ export default function ResultsTable({ rows, onOpenEntry }: Props) {
 
   // On mount and on every advance, put the anchor row at the bottom of
   // the viewport; near the top it simply stays where it already is.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll after measured theadHeight updates scrollMargin
   useEffect(() => {
     // Empty table: nothing to scroll to.
     if (anchorIndex < 0) return;
@@ -221,6 +222,7 @@ const ResultRowItem = memo(function ResultRowItem({
       <td className="results-table-status">
         {dot ? (
           <span
+            role="img"
             className="status-dot"
             style={{ background: dot.color }}
             title={dot.label}
@@ -232,7 +234,7 @@ const ResultRowItem = memo(function ResultRowItem({
           theirs; value cells mirror the CSV exporter. */}
       <td className="results-table-filename">{fileName}</td>
       {cells.slice(1).map((cell, j) => (
-        <td key={j} className="results-table-cell">
+        <td key={RESULTS_CSV_HEADER[j + 1]} className="results-table-cell">
           {cell}
         </td>
       ))}

@@ -738,14 +738,6 @@ export default function App() {
   ]);
 
   /**
-   * True when a file can be treated as text waveform input. Extension
-   * is the primary signal; text MIME types are accepted as fallback
-   * for tools that export .dat-style names.
-   */
-  const isSupportedFile = (file: File): boolean =>
-    /\.(csv|tsv|txt)$/i.test(file.name) || file.type.startsWith("text/");
-
-  /**
    * Build a pending queue entry that pairs a File with the mapping it
    * will be parsed under. Parsing is deferred until the entry becomes
    * current, so no waveform arrays are allocated at selection time.
@@ -2166,4 +2158,13 @@ function saveStoredAutoDownloadPng(value: boolean): void {
   } catch {
     /* storage unavailable: persistence is optional */
   }
+}
+
+/**
+ * True when a file can be treated as text waveform input. Extension
+ * is the primary signal; text MIME types are accepted as fallback
+ * for tools that export .dat-style names.
+ */
+function isSupportedFile(file: File): boolean {
+  return /\.(csv|tsv|txt)$/i.test(file.name) || file.type.startsWith("text/");
 }

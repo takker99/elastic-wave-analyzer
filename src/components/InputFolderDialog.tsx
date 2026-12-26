@@ -106,11 +106,11 @@ export default function InputFolderDialog({
         </p>
 
         <ul className="input-folder-file-list">
-          {allFiles.map((file, i) => {
+          {allFiles.map((file) => {
             const kept = keptNames.has(file.name);
             return (
               <li
-                key={`${file.name}-${i}`}
+                key={file.webkitRelativePath || file.name}
                 className={`input-folder-file-item${
                   kept ? "" : " is-filtered-out"
                 }`}
