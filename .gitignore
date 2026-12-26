@@ -11,3 +11,7 @@ dist-ssr
 # inputs to this public repository.
 reference/
 fixtures/
+
+# Playwright artifacts
+playwright-report/
+test-results/
